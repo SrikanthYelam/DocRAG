@@ -39,6 +39,12 @@ public interface IRetriever
         string question, int topK, RetrievalSource? mode = null, CancellationToken ct = default);
 }
 
+public interface IQueryRewriter
+{
+    /// <summary>Rewrites a question into a self-contained search query; the answer is still given to the original question.</summary>
+    Task<string> RewriteAsync(string question, CancellationToken ct = default);
+}
+
 public interface IAnswerGenerator
 {
     Task<GeneratedAnswer> GenerateAsync(string question, IReadOnlyList<RetrievedChunk> context, CancellationToken ct = default);

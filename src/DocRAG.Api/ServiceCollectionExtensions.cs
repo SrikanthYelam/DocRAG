@@ -51,6 +51,8 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IVectorStore, SqliteVectorStore>();
         services.AddSingleton<IRetriever, HybridRetriever>();
         services.AddSingleton<IAnswerGenerator, OpenAiAnswerGenerator>();
+        services.AddSingleton<IQueryRewriter, OpenAiQueryRewriter>();
+        services.AddSingleton<AskService>();
         services.AddSingleton<IngestionService>();
         return services;
     }

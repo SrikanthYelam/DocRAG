@@ -34,4 +34,10 @@ public sealed class AnswerOptions
 
     /// <summary>If no retrieved chunk reaches this cosine similarity, skip the LLM and return InsufficientContext.</summary>
     public double MinSimilarity { get; set; } = 0.25;
+
+    /// <summary>
+    /// When an answer comes back InsufficientContext, retry once: rewrite the question into a search query and
+    /// retrieve twice as many chunks. Costs an extra LLM call, embedding and generation on every declined question.
+    /// </summary>
+    public bool RetryOnInsufficient { get; set; }
 }

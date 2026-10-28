@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using DocRAG.Api;
 using DocRAG.Core;
+using DocRAG.Infrastructure;
 using DocRAG.Ingestion;
 using Microsoft.AspNetCore.Http.HttpResults;
 
@@ -43,13 +44,12 @@ app.MapPost("/documents", async Task<Results<Ok<IngestionResult>, BadRequest<str
 .WithDescription("Upload a .md, .txt or .pdf file. It is parsed, chunked, embedded and stored; re-uploading the same file name replaces its previous chunks.");
 
 app.MapPost("/ask", async Task<Results<Ok<AskResponse>, BadRequest<string>>> (
-    AskRequest request, IRetriever retriever, IAnswerGenerator generator, CancellationToken ct) =>
+    AskRequest request, AskService ask, CancellationToken ct) =>
 {
     if (string.IsNullOrWhiteSpace(request.Question)) return TypedResults.BadRequest("A question is required.");
     var topK = Math.Clamp(request.TopK ?? 5, 1, 20);
 
-    var retrieved = await retriever.RetrieveAsync(request.Question, topK, request.Mode, ct);
-    var answer = await generator.GenerateAsync(request.Question, retrieved, ct);
+    var answer = await ask.AskAsync(request.Question, topK, request.Mode, ct);
     return TypedResults.Ok(AskResponse.From(request.Question, answer));
 })
 .WithSummary("Ask a question")

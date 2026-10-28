@@ -45,6 +45,12 @@ called at all (so strong keyword matches alone can't override a weak semantic ma
 scores and is not gated), and the model may itself declare the context insufficient. Citations the model invents are dropped.
 `Answer:MinSimilarity` defaults to 0.25; see [Evaluation findings](#evaluation-findings) for why it was lowered from 0.30.
 
+This is single-pass RAG, not agentic RAG: one retrieval, one generation, no tools, and the sufficiency checks above can only
+end in a refusal. An opt-in `Answer:RetryOnInsufficient` (default `false`) adds one bounded retry: if the answer is
+`InsufficientContext`, the question is rewritten into a search query by the chat model, twice as many chunks (capped at 20)
+are retrieved, and the original question is answered from them. If the retry also fails, the first result is returned.
+It is a single extra attempt, not a loop or an agent; see [Evaluation findings](#evaluation-findings) for the measured effect.
+
 ## Chunking strategies
 
 DocRAG has one chunker ([Chunker.cs](src/DocRAG.Ingestion/Chunker.cs)) for every file type. It is **recursive**
@@ -202,14 +208,28 @@ questions fail without the fix and pass with it.
   (two unrelated, two near-misses such as on-call pay for a SEV1). All four are still declined at 0.25, because the model's
   own "sufficient" check backs up the gate. With them the dataset scores 22 of 25 (88.0%).
 
+**Retry on insufficient context** (`Answer:RetryOnInsufficient`, 25 questions, 3 repeats, 400 tokens, gate 0.25):
+
+| | Pass rate | Answer correctness | Recall@1 | Latency avg / p95 |
+| --- | --- | --- | --- | --- |
+| Off (default) | 88.0% (22 of 25) | 0.887 | 0.905 | 1381 / 2326 ms |
+| On | 92.0% (23 of 25) | 0.910 | 0.873 | 1620 / 2784 ms |
+
+- It fixed `md-rollback-migration`, the question the model declined although the answer sentence was the top chunk: the
+  rewritten query and wider retrieval gave the model a context it accepted. All four must-decline questions are still declined.
+- The costs: about 17% more average latency, because every declined question now makes a rewrite call, another retrieval
+  and another generation, and Recall@1 dips because the returned chunks come from the retried (wider, rewritten) search.
+- It is one question out of 25, so this is a promising result, not a settled one. It stays off by default until it is
+  confirmed on a larger dataset.
+
 **Known issues, not fixed:**
 
 - **Words fused at line ends in PDFs.** PdfPig's page text joins the last word of a line to the first word of the next
   (`ofapproval.`) when the PDF has no space glyph there. This is in the PDF parser, not the chunker; building the text from
   PdfPig's word extraction would likely fix it. The PDF test fixture ends each line with a space, so it does not exercise this.
-- **Three questions still fail at every setting.** `md-rollback-migration` is declined by the model although the exact sentence
-  is in the top chunk (cause not investigated); `pdf-device-wipe` omits "locked immediately"; `md-friday-release` misreads
-  an ambiguously worded sentence.
+- **Two or three questions still fail.** `pdf-device-wipe` omits "locked immediately"; `md-friday-release` misreads an
+  ambiguously worded sentence; and without the retry, `md-rollback-migration` is declined by the model although the exact
+  sentence is in the top chunk (cause not investigated).
 - **Only four decline tests.** They check the gate, not every kind of out-of-scope question.
 
 To reproduce, ingest both sample files through `POST /documents`, then from the EvalHarness folder run
