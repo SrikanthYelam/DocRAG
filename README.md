@@ -1,6 +1,6 @@
 # DocRAG
 
-Retrieval-Augmented Generation over your own documents, in C#/.NET 9. Everything runs locally except the
+Retrieval-Augmented Generation over your own documents, in C#/.NET 10. Everything runs locally except the
 OpenAI API calls (embeddings + generation). Vector storage is SQLite + [sqlite-vec](https://github.com/asg017/sqlite-vec).
 
 ## Architecture
@@ -103,7 +103,7 @@ implementation in `DocRAG.Infrastructure`; Core, Ingestion and the API don't cha
 
 ## Setup
 
-Prerequisites: .NET 9 SDK, an OpenAI API key.
+Prerequisites: .NET 10 SDK, an OpenAI API key.
 
 ```powershell
 # 1. Fetch the sqlite-vec extension for Windows (one-time; Linux/Docker fetches its own)

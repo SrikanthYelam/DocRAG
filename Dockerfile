@@ -1,4 +1,4 @@
-FROM mcr.microsoft.com/dotnet/sdk:9.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 COPY DocRAG.sln ./
 COPY src/ src/
@@ -14,7 +14,7 @@ RUN case "$TARGETARCH" in arm64) A=aarch64; R=linux-arm64;; *) A=x86_64; R=linux
  && curl -fsSL "https://github.com/asg017/sqlite-vec/releases/download/v${SQLITE_VEC_VERSION}/sqlite-vec-${SQLITE_VEC_VERSION}-loadable-linux-${A}.tar.gz" \
     | tar -xz -C /vec/native/$R
 
-FROM mcr.microsoft.com/dotnet/aspnet:9.0
+FROM mcr.microsoft.com/dotnet/aspnet:10.0
 WORKDIR /app
 COPY --from=build /app .
 COPY --from=vec /vec/native ./native
