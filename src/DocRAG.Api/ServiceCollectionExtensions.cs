@@ -1,6 +1,7 @@
 using DocRAG.Core;
 using DocRAG.Infrastructure;
 using DocRAG.Infrastructure.OpenAi;
+using DocRAG.Infrastructure.Postgres;
 using DocRAG.Infrastructure.Sqlite;
 using DocRAG.Ingestion;
 using Microsoft.Extensions.AI;
@@ -48,12 +49,40 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IDocumentParser, MarkdownParser>();
         services.AddSingleton<IDocumentParser, PdfDocumentParser>();
         services.AddSingleton<IEmbedder, OpenAiEmbedder>();
-        services.AddSingleton<IVectorStore, SqliteVectorStore>();
+        AddVectorStore(services, config);
         services.AddSingleton<IRetriever, HybridRetriever>();
         services.AddSingleton<IAnswerGenerator, OpenAiAnswerGenerator>();
         services.AddSingleton<IQueryRewriter, OpenAiQueryRewriter>();
         services.AddSingleton<AskService>();
         services.AddSingleton<IngestionService>();
         return services;
+    }
+
+    /// <summary>Registers the one store named by <c>VectorStore:Provider</c>; misconfiguration fails at startup.</summary>
+    private static void AddVectorStore(IServiceCollection services, IConfiguration config)
+    {
+        var name = config["VectorStore:Provider"];
+        var provider = VectorStoreProvider.Sqlite;
+        if (!string.IsNullOrWhiteSpace(name)
+            && (!Enum.TryParse(name, ignoreCase: true, out provider) || !Enum.IsDefined(provider)))
+            throw new InvalidOperationException(
+                $"Unknown VectorStore:Provider '{name}'. Use one of: {string.Join(", ", Enum.GetNames<VectorStoreProvider>())}.");
+
+        switch (provider)
+        {
+            case VectorStoreProvider.Sqlite:
+                services.AddSingleton<IVectorStore, SqliteVectorStore>();
+                break;
+            case VectorStoreProvider.Postgres:
+                // Dimensions is shared with the SQLite store; the rest lives under VectorStore:Postgres.
+                services.Configure<PgVectorStoreOptions>(config.GetSection(SqliteVectorStoreOptions.SectionName));
+                services.Configure<PgVectorStoreOptions>(config.GetSection(PgVectorStoreOptions.SectionName));
+                if (string.IsNullOrWhiteSpace(config[$"{PgVectorStoreOptions.SectionName}:ConnectionString"]))
+                    throw new InvalidOperationException(
+                        "VectorStore:Provider is 'Postgres' but VectorStore:Postgres:ConnectionString is empty. " +
+                        "Set it (for example the VectorStore__Postgres__ConnectionString environment variable).");
+                services.AddSingleton<IVectorStore, PgVectorStore>();
+                break;
+        }
     }
 }

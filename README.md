@@ -129,6 +129,18 @@ The API is then at `http://localhost:8080` (use that port in the examples below 
 lives in the `docrag-data` volume, so ingested documents survive restarts; `docker compose down -v` wipes them.
 The image downloads the Linux sqlite-vec build itself, so no local setup script is needed.
 
+**pgvector instance (optional).** `VectorStore:Provider` selects the store per instance (`Sqlite`, the default, or
+`Postgres`). The `pg` compose profile adds PostgreSQL with pgvector and a second API instance that uses it:
+
+```bash
+echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)" >> .env   # once; hex avoids connection-string escaping
+docker compose --profile pg up --build
+```
+
+That runs SQLite DocRAG on `:8080` and pgvector DocRAG on `:8081`, each with its own index, so ingest documents into
+the one you query. Postgres data lives in the `pg-data` volume. Without the profile, `docker compose up` is unchanged
+and needs no password.
+
 Without compose: `docker build -t docrag .` then
 `docker run -p 8080:8080 -e OPENAI_API_KEY=sk-... -v docrag-data:/data docrag`.
 
@@ -176,6 +188,13 @@ A question the documents can't answer returns `"status": "InsufficientContext"`.
 ```powershell
 dotnet test
 ```
+
+Both stores run the same contract tests ([VectorStoreContractTests.cs](tests/DocRAG.Tests/VectorStoreContractTests.cs)).
+The pgvector tests are skipped unless `DOCRAG_TEST_POSTGRES` holds a connection string to a PostgreSQL with pgvector
+(each test creates and drops its own schema), for example the compose `postgres` service with a port published.
+They include an HNSW recall check: on 3,000 uniform random 64-dim vectors, the top 10 must contain at least 95% of
+the exact top 10. Random vectors are HNSW's worst case; they measured ~93% recall at the default `HnswEfSearch` of 40
+and 100% at 100, so the test uses 100.
 
 ## Evaluation findings
 
