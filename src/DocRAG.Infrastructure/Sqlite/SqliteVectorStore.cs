@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Text.Json;
 using DocRAG.Core;
 using Microsoft.Data.Sqlite;
@@ -185,14 +184,7 @@ public sealed class SqliteVectorStore : IVectorStore, IDisposable
     /// <summary>Turns free text into a safe FTS5 query: quoted terms OR-ed together (no operator injection).</summary>
     internal static string? BuildFtsQuery(string text)
     {
-        var terms = new List<string>();
-        var sb = new StringBuilder();
-        foreach (var ch in text)
-        {
-            if (char.IsLetterOrDigit(ch)) sb.Append(ch);
-            else if (sb.Length > 0) { terms.Add(sb.ToString()); sb.Clear(); }
-        }
-        if (sb.Length > 0) terms.Add(sb.ToString());
+        var terms = KeywordQuery.Terms(text);
         return terms.Count == 0 ? null : string.Join(" OR ", terms.Select(t => $"\"{t}\""));
     }
 
