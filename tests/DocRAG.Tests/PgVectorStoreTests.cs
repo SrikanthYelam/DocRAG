@@ -20,7 +20,7 @@ public sealed class PgVectorStoreTests(ITestOutputHelper output) : VectorStoreCo
 
     protected override IVectorStore Store => _store ??= Create(Dims);
 
-    private PgVectorStore Create(int dimensions, int efSearch = 40)
+    private PgVectorStore Create(int dimensions, Action<PgVectorStoreOptions>? configure = null)
     {
         Skip.If(string.IsNullOrWhiteSpace(ConnectionString), "Set DOCRAG_TEST_POSTGRES to run the pgvector tests.");
 
@@ -32,25 +32,27 @@ public sealed class PgVectorStoreTests(ITestOutputHelper output) : VectorStoreCo
             cmd.ExecuteNonQuery();
         }
 
-        return new PgVectorStore(Options.Create(new PgVectorStoreOptions
+        var options = new PgVectorStoreOptions
         {
             ConnectionString = new NpgsqlConnectionStringBuilder(ConnectionString) { SearchPath = $"{_schema},public" }.ConnectionString,
             Dimensions = dimensions,
-            HnswEfSearch = efSearch,
-        }));
+        };
+        configure?.Invoke(options);
+        return new PgVectorStore(Options.Create(options));
     }
 
     /// <summary>
     /// HNSW is approximate: its top 10 must contain at least 95% of the exact top 10, which come from the same table
     /// with index scans turned off. Uniform random vectors are HNSW's worst case (no clusters, unlike real embeddings):
-    /// with m 16 / ef_construction 64 they reach ~93% recall at the default ef_search 40 and ~100% at 100, so this test
-    /// pins ef_search 100. It checks the index path and the per-query ef_search, not whether 40 suits real data.
+    /// with pgvector's own defaults (m 16 / ef_construction 64) they reach ~93% recall at ef_search 40 and ~100% at
+    /// 100, so this test pins those build settings and ef_search 100. It checks the index path and the per-query
+    /// ef_search; how the defaults behave on real embeddings is measured by the evaluation, not here.
     /// </summary>
     [SkippableFact]
     public async Task Hnsw_top_10_recalls_at_least_95_percent_of_exact_search()
     {
         const int dims = 64, count = 3000, queries = 50, k = 10;
-        _store = Create(dims, efSearch: 100);
+        _store = Create(dims, o => { o.HnswM = 16; o.HnswEfConstruction = 64; o.HnswEfSearch = 100; });
         var random = new Random(42);
         var chunks = Enumerable.Range(0, count)
             .Select(i => Chunk($"c{i}", $"chunk {i}", RandomVector(random, dims)))

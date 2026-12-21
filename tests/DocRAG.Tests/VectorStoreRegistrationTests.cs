@@ -63,7 +63,7 @@ public sealed class VectorStoreRegistrationTests
         Assert.Equal(8, options.Dimensions);
         Assert.Equal("Host=localhost;Database=docrag", options.ConnectionString);
         Assert.Equal(100, options.HnswEfSearch);
-        Assert.Equal(16, options.HnswM);
+        Assert.Equal(64, options.HnswM);
     }
 
     [Theory]
