@@ -1,14 +1,15 @@
 # DocRAG
 
 Retrieval-Augmented Generation over your own documents, in C#/.NET 10. Everything runs locally except the
-OpenAI API calls (embeddings + generation). Vector storage is SQLite + [sqlite-vec](https://github.com/asg017/sqlite-vec).
+OpenAI API calls (embeddings + generation). Vector storage is SQLite + [sqlite-vec](https://github.com/asg017/sqlite-vec)
+by default, or PostgreSQL + [pgvector](https://github.com/pgvector/pgvector) (see [sqlite-vec vs pgvector](#sqlite-vec-vs-pgvector-hnsw)).
 
 ## Architecture
 
 ```
 DocRAG.Core             interfaces + records only, zero dependencies
 DocRAG.Ingestion   ->   Core   markdown/PDF parsers, token-budgeted chunker, ingestion pipeline
-DocRAG.Infrastructure -> Core  OpenAI embedder/generator (Microsoft.Extensions.AI), SQLite vector store
+DocRAG.Infrastructure -> Core  OpenAI embedder/generator (Microsoft.Extensions.AI), SQLite and pgvector stores
 DocRAG.Api         ->   Ingestion + Infrastructure   minimal API host
 tests/DocRAG.Tests      unit tests (fake embedder, no network)
 tests/DocRAG.Eval       evaluation harness (placeholder, next increment)
@@ -193,8 +194,8 @@ Both stores run the same contract tests ([VectorStoreContractTests.cs](tests/Doc
 The pgvector tests are skipped unless `DOCRAG_TEST_POSTGRES` holds a connection string to a PostgreSQL with pgvector
 (each test creates and drops its own schema), for example the compose `postgres` service with a port published.
 They include an HNSW recall check: on 3,000 uniform random 64-dim vectors, the top 10 must contain at least 95% of
-the exact top 10. Random vectors are HNSW's worst case; they measured ~93% recall at the default `HnswEfSearch` of 40
-and 100% at 100, so the test uses 100.
+the exact top 10. Random vectors are HNSW's worst case: with pgvector's own defaults (m 16, ef_construction 64) they
+measured ~93% recall at ef_search 40 and 100% at 100, so the test pins those settings with ef_search 100.
 
 ## Evaluation findings
 
@@ -253,3 +254,44 @@ questions fail without the fix and pass with it.
 
 To reproduce, ingest both sample files through `POST /documents`, then from the EvalHarness folder run
 `dotnet run --project src/EvalHarness.Cli -- run --dataset datasets/acme-hard.json --rag-url http://localhost:8080 --repeats 3`.
+
+### sqlite-vec vs pgvector (HNSW)
+
+The same documents were ingested into a SQLite instance and a pgvector instance and evaluated with the same EvalHarness
+datasets (`britannica-sample`, 17 questions over four 1911 Encyclopaedia Britannica slices; `acme-handbook`, 12;
+`acme-hard`, 25), Vector and Hybrid mode, 3 repeats each.
+
+**At 4,623 chunks (the four sample documents) the two stores give the same answers.** Pass rates were equal in every
+dataset and mode (britannica 16/17 Hybrid; acme-handbook 11/12 Hybrid and 12/12 Vector; acme-hard 22/25 in both modes),
+except britannica Vector at 16/17 against 17/17: one flaky judge verdict on a computed "roughly 7 years". Vector
+retrieval was identical. At this size PostgreSQL does not use the HNSW index at all; the planner picks an exact scan.
+- *Keyword ranking differs.* PostgreSQL ranks keyword hits with `ts_rank_cd`, which has no IDF, so common words count
+  as much as rare names. Hybrid Recall@1 dropped (britannica 0.94 to 0.82, acme-handbook 0.83 to 0.67); Recall@5 did not.
+- *Latency is the same.* Run back to back, both stores averaged about 1.5 s per question; the LLM calls dominate.
+
+**At 48,508 chunks** (50 more Britannica slices added to the pgvector instance; 13.2M embedding tokens):
+- The planner switches from the exact scan to HNSW at between 8.6k and 9.9k chunks. Exact search then costs
+  270-300 ms per query; HNSW 2-6 ms.
+- With pgvector's default HNSW settings the small acme documents became unreachable. Their 16 chunks form a tiny
+  cluster far from 48k encyclopaedia chunks, and the greedy graph search rarely gets there. Rebuilding the index did
+  not help; a denser graph did. Vector-mode Recall@5:
+
+| Index (m / ef_construction / ef_search) | acme-handbook | acme-hard | britannica-sample |
+| --- | --- | --- | --- |
+| 16 / 64 / 40 (pgvector's defaults) | 0.000 | 0.000 | 0.882 |
+| **64 / 256 / 100 (current defaults)** | **0.917** | **0.905** | **1.000** |
+| Exact search (no index) | 0.917 | 0.905 | 1.000 |
+
+- At 64 / 256, ef_search 100, 200, 400 and 1000 all matched exact search; 40 refused one more acme-hard question.
+  The acme numbers are below the 4.6k run for exact search too: with ten times more text, other chunks outrank a few
+  answers.
+- Cost of the denser graph: building the index over 48k chunks took 4.5 min (single-threaded, 2 GB
+  `maintenance_work_mem`) against 70 s at m 16 / ef_construction 200; ingesting a 1,000-chunk document took 21 s against 18 s
+  (embedding dominates); the index stayed about 380 MB because the 1536-dim vectors dominate its size; queries took
+  3-6 ms instead of 2-3 ms.
+
+**Caveats.** The defaults were chosen on these three datasets only. HNSW stays approximate: probing with the acme
+chunks themselves as queries, 4 of 16 still missed all of their own top 5 at ef_search 100 (none at 1000). The store
+has no exact-search fallback, so a tiny document inside a large unrelated corpus remains the weak case; raise
+`HnswEfSearch` if that matters. `HnswM` and `HnswEfConstruction` apply only when the index is created: after changing
+them, drop or `REINDEX` `ix_docrag_chunks_embedding`. SQLite was not measured at 48k chunks.
